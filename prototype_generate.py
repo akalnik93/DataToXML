@@ -34,7 +34,7 @@ def identify_documents(paths: list[Path]) -> tuple[str, str | None, str | None]:
     return application, contract, consent
 
 
-def extract_fields(application: str, contract: str | None, consent: str | None) -> tuple[str, str, str, str, str, str | None]:
+def extract_fields(application: str, contract: str | None, consent: str | None, search_snils: bool = True) -> tuple[str, str, str, str, str, str | None]:
     client = re.search(r"от\s+([А-ЯЁ][а-яё-]+)\s+([А-ЯЁ][а-яё-]+)\s+([А-ЯЁ][а-яё-]+)", application)
     agreement = re.search(r"ЗАЯВЛЕНИЕ\s*№\s*([\wА-ЯЁа-яё/-]+)", application, re.IGNORECASE)
     # The application also contains passport and law dates; use the date labeled "Дата".
@@ -51,7 +51,7 @@ def extract_fields(application: str, contract: str | None, consent: str | None) 
             day, month, year = int(contract_date.group(1)), MONTHS[contract_date.group(2).lower()], int(contract_date.group(3))
             iso_date = dt.date(year, month, day).isoformat()
     snils = None
-    if consent:
+    if search_snils and consent:
         labeled = re.search(r"(?:СНИЛС|страховой\s+номер[^:]{0,60}:?)\s*([\d\s-]{11,24})", consent, re.I)
         if labeled:
             digits = re.sub(r"\D", "", labeled.group(1))
@@ -60,11 +60,11 @@ def extract_fields(application: str, contract: str | None, consent: str | None) 
     return (*client.groups(), number, iso_date, snils)
 
 
-def extract_additional_fields(application: str, contract: str | None, consent: str | None) -> list[str]:
+def extract_additional_fields(application: str, contract: str | None, consent: str | None, search_passport: bool = True) -> list[str]:
     """Extract useful values for review when this MP template has no safe target node."""
     found: list[str] = []
     if consent:
-        passport = extract_passport(consent)
+        passport = extract_passport(consent) if search_passport else None
         if passport:
             found.append(
                 f"Паспорт: {passport['series']} № {passport['number']}, "
@@ -126,15 +126,18 @@ def extract_parcel_address(contract: str | None) -> str | None:
     return match.group(1).strip().rstrip(" .")
 
 
-def _load_fields(documents: list[Path]) -> tuple[tuple[str, str, str, str, str, str | None], list[str]]:
+def _load_fields(documents: list[Path], search_snils: bool, search_passport: bool) -> tuple[tuple[str, str, str, str, str, str | None], list[str]]:
     application, contract, consent = identify_documents(documents)
-    return extract_fields(application, contract, consent), extract_additional_fields(application, contract, consent)
-
-
-def _summary(family: str, first: str, patronymic: str, number: str, date: str, snils: str | None, passport: dict[str, str] | None, parcel_address: str | None, additional: list[str]) -> str:
-    identifier = "СНИЛС извлечён и записан" if snils else (
-        "СНИЛС не найден; паспорт извлечён и записан" if passport else "СНИЛС и паспорт не найдены"
+    return (
+        extract_fields(application, contract, consent, search_snils),
+        extract_additional_fields(application, contract, consent, search_passport),
     )
+
+
+def _summary(family: str, first: str, patronymic: str, number: str, date: str, snils: str | None, passport: dict[str, str] | None, parcel_address: str | None, additional: list[str], search_snils: bool, search_passport: bool) -> str:
+    snils_status = "СНИЛС записан" if snils else ("СНИЛС не найден" if search_snils else "поиск СНИЛС отключён")
+    passport_status = "паспорт записан" if passport else ("паспорт не найден" if search_passport else "поиск паспорта отключён")
+    identifier = f"{snils_status}; {passport_status}"
     text = f"{family} {first} {patronymic}; договор № {number} от {date}; {identifier}"
     if parcel_address:
         text += "; адрес участка из договора добавлен в заключение"
@@ -154,6 +157,8 @@ def _set_client(
     patronymic: str,
     snils: str | None,
     passport: dict[str, str] | None,
+    search_snils: bool,
+    search_passport: bool,
 ) -> None:
     client = root.find(".//Clients/Client/Person")
     if client is None:
@@ -164,29 +169,26 @@ def _set_client(
             raise ValueError(f"В шаблоне не найдено поле {tag}")
         node.text = value
     snils_node = client.find("SNILS")
-    # Keep exactly one identification route: prefer SNILS whenever it was found.
-    if snils:
+    if search_snils and snils:
         if snils_node is None:
             snils_node = ET.SubElement(client, "SNILS")
         snils_node.text = snils
-        for document in client.findall("Document"):
-            client.remove(document)
     else:
         if snils_node is not None:
             client.remove(snils_node)
-        for document in client.findall("Document"):
-            client.remove(document)
-        if passport:
-            document = ET.SubElement(client, "Document")
-            for tag, value in (
-                ("CodeDocument", "008001001000"),
-                ("Name", "Паспорт гражданина Российской Федерации"),
-                ("Series", passport["series"]),
-                ("Number", passport["number"]),
-                ("Date", passport["date_iso"]),
-                ("IssueOrgan", passport["issuer"]),
-            ):
-                ET.SubElement(document, tag).text = value
+    for document in client.findall("Document"):
+        client.remove(document)
+    if search_passport and passport:
+        document = ET.SubElement(client, "Document")
+        for tag, value in (
+            ("CodeDocument", "008001001000"),
+            ("Name", "Паспорт гражданина Российской Федерации"),
+            ("Series", passport["series"]),
+            ("Number", passport["number"]),
+            ("Date", passport["date_iso"]),
+            ("IssueOrgan", passport["issuer"]),
+        ):
+            ET.SubElement(document, tag).text = value
 
 
 def _set_agreement(root: ET.Element, number: str, date: str) -> None:
@@ -210,17 +212,24 @@ def _set_reason(root: ET.Element) -> None:
     )
 
 
-def build_application_only_xml(documents: list[Path], template_xml: Path) -> tuple[bytes, str]:
+def build_application_only_xml(
+    documents: list[Path],
+    template_xml: Path,
+    search_snils: bool = True,
+    search_passport: bool = True,
+) -> tuple[bytes, str]:
     """Fill DOCX-derived fields into the shared, case-neutral XML scaffold."""
-    (family, first, patronymic, number, date, snils), additional = _load_fields(documents)
+    (family, first, patronymic, number, date, snils), additional = _load_fields(
+        documents, search_snils, search_passport
+    )
     _application_text, contract_text, consent_text = identify_documents(documents)
     tree = ET.parse(template_xml)
     root = tree.getroot()
 
     root.attrib["GUID"] = str(uuid.uuid4())
 
-    passport = extract_passport(consent_text)
-    _set_client(root, family, first, patronymic, snils, passport)
+    passport = extract_passport(consent_text) if search_passport else None
+    _set_client(root, family, first, patronymic, snils, passport, search_snils, search_passport)
     _set_agreement(root, number, date)
     _set_reason(root)
 
@@ -239,5 +248,8 @@ def build_application_only_xml(documents: list[Path], template_xml: Path) -> tup
     conclusion_node.text = conclusion_template.replace("{{PARCEL_ADDRESS}}", address_line).strip()
 
     data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    summary = _summary(family, first, patronymic, number, date, snils, passport, parcel_address, additional)
+    summary = _summary(
+        family, first, patronymic, number, date, snils, passport, parcel_address,
+        additional, search_snils, search_passport,
+    )
     return data, summary

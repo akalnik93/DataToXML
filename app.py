@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import queue
 import re
-import sys
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -13,21 +12,16 @@ from tkinter import filedialog, messagebox, ttk
 from prototype_generate import build_application_only_xml, docx_text
 
 
-def get_app_dir() -> Path:
-    if hasattr(sys, "_MEIPASS"):
-        return Path(sys._MEIPASS)
-    return Path(__file__).resolve().parent
-
-
-APP_DIR = get_app_dir()
+APP_DIR = Path(__file__).resolve().parent
 TEMPLATE = APP_DIR / "shablon_mezhevogo_plana.xml"
+
 
 class XmlDraftApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("МП на уточнение границ — версия 0.0.21")
-        self.root.geometry("650x470")
-        self.root.minsize(520, 390)
+        self.root.title("МП на уточнение границ — версия 0.0.26")
+        self.root.geometry("700x500")
+        self.root.minsize(580, 430)
         self.files: list[Path] = []
         self.results: queue.Queue = queue.Queue()
 
@@ -54,6 +48,21 @@ class XmlDraftApp:
             indicator = tk.Label(row, text="✗", fg="#C62828", font=("Segoe UI Symbol", 12, "bold"))
             indicator.pack(side="left", padx=(5, 0))
             self.document_checks[key] = indicator
+
+        options = ttk.LabelFrame(outer, text="Данные клиента", padding=(8, 4))
+        options.pack(fill="x", pady=(0, 8))
+        self.search_snils_var = tk.BooleanVar(value=True)
+        self.search_passport_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            options,
+            text="Ищем и подставляем СНИЛС",
+            variable=self.search_snils_var,
+        ).pack(side="left", padx=(0, 24))
+        ttk.Checkbutton(
+            options,
+            text="Ищем и подставляем паспортные данные",
+            variable=self.search_passport_var,
+        ).pack(side="left")
 
         self.listbox = tk.Listbox(outer, height=10, activestyle="dotbox")
         self.listbox.pack(fill="both", expand=True)
@@ -119,12 +128,21 @@ class XmlDraftApp:
         self.choose_button.configure(state="disabled")
         self.create_button.configure(state="disabled")
         self.status.set("Создаю черновик: анализирую заявление, договор и ОПД…")
-        threading.Thread(target=self._worker, daemon=True).start()
+        threading.Thread(
+            target=self._worker,
+            args=(self.search_snils_var.get(), self.search_passport_var.get()),
+            daemon=True,
+        ).start()
         self.root.after(100, self._poll_result)
 
-    def _worker(self) -> None:
+    def _worker(self, search_snils: bool, search_passport: bool) -> None:
         try:
-            data, summary = build_application_only_xml(self.files, TEMPLATE)
+            data, summary = build_application_only_xml(
+                self.files,
+                TEMPLATE,
+                search_snils=search_snils,
+                search_passport=search_passport,
+            )
             names = ", ".join(path.name for path in self.files if path.suffix.lower() == ".docx")
             self.results.put(("success", data, summary, names))
         except Exception as exc:
@@ -148,7 +166,7 @@ class XmlDraftApp:
         self.status.set("Подготовка завершена. Выберите имя и место сохранения XML.")
         output = filedialog.asksaveasfilename(
             title="Сохранить черновик XML",
-            initialfile="draft_mpw_0.0.21.xml",
+            initialfile="draft_mpw_0.0.26.xml",
             defaultextension=".xml",
             filetypes=[("XML-файлы", "*.xml")],
         )
@@ -166,7 +184,7 @@ class XmlDraftApp:
             "XML создан",
             f"Файл сохранён:\n{output}\n\nВзято из {source_name}: {summary}\n\n"
             "Кадастровый номер, площадь и координаты участка не заполнены, поскольку их нет в трёх выбранных DOCX. "
-            "Заполните подсказки в заключении и данные участка в АРГО. "
+            "Замените символы _ в заключении и заполните данные участка в АРГО. "
             "Это черновик для проверки и дозаполнения в АРГО.",
         )
 

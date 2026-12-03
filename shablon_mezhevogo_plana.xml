@@ -2,7 +2,7 @@
 <MP Version="09" NameSoftware="АРГО" VersionSoftware="7.2.12620" GUID="eacb52a8-e9b5-4222-8585-ffc5d3e20017">
   <Package>
     <SpecifyParcel>
-      <ExistParcel>
+      <ExistParcel CadastralNumber="_">
         <ProvidingPassCadastralNumbers>
           <Other>Земли (земельные участки) общего пользования</Other>
         </ProvidingPassCadastralNumbers>

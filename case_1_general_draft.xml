@@ -1,8 +1,8 @@
 <?xml version='1.0' encoding='utf-8'?>
-<MP Version="09" NameSoftware="АРГО" VersionSoftware="7.2.12620" GUID="9e5b87c5-5f26-4d29-9b1d-072f331b7f8e">
+<MP Version="09" NameSoftware="АРГО" VersionSoftware="7.2.12620" GUID="0631ae30-a08d-4e08-8adb-22721ce8acf2">
   <Package>
     <SpecifyParcel>
-      <ExistParcel>
+      <ExistParcel CadastralNumber="_">
         <ProvidingPassCadastralNumbers>
           <Other>Земли (земельные участки) общего пользования</Other>
         </ProvidingPassCadastralNumbers>
